@@ -1,0 +1,4 @@
+# Per-machine path overrides - never commit
+memory-map.local.toml
+
+.DS_Store

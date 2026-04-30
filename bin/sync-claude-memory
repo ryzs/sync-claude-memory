@@ -1,0 +1,198 @@
+#!/usr/bin/env bash
+#
+# Sync Claude Code per-project memory to a portable git-backed store.
+#
+# Usage:
+#   sync-claude-memory           # sync + doctor (default)
+#   sync-claude-memory sync      # sync only
+#   sync-claude-memory doctor    # health-check only, no symlink changes
+#
+# Reads $STORE/memory-map.toml plus an optional, gitignored
+# $STORE/memory-map.local.toml on top (per-machine overrides for
+# divergent project paths).
+#
+# For each project key K with relative path P:
+#   target = ~/.claude/projects/<encode($HOME/P)>/memory
+#   source = $STORE/projects/K
+# Idempotent. Backs up existing real dirs before symlinking.
+
+set -euo pipefail
+
+STORE="${CLAUDE_MEMORY_STORE:-$HOME/claude-memory}"
+MAP="$STORE/memory-map.toml"
+LOCAL_MAP="$STORE/memory-map.local.toml"
+TS="$(date +%Y%m%d-%H%M%S)"
+
+info()    { printf "  [\033[34m..\033[0m] %s\n" "$1"; }
+ok()      { printf "  [\033[32mOK\033[0m] %s\n" "$1"; }
+warn()    { printf "  [\033[33m!!\033[0m] %s\n" "$1"; }
+bad()     { printf "  [\033[31m!!\033[0m] %s\n" "$1"; }
+fail()    { bad "$1"; exit 1; }
+
+# Encode an absolute path to Claude's project-dir format: / _ . -> -
+encode_path() {
+  printf '%s' "$1" | /usr/bin/tr '/_.' '---'
+}
+
+# Parse a single TOML file: emit `<key>\t<path>` per project entry.
+# Supports `[key]` or `["key.with.dots"]` headers + `path = "..."` lines.
+parse_one() {
+  local file="$1"
+  [ -f "$file" ] || return 0
+  /usr/bin/awk '
+    /^[[:space:]]*\[/ {
+      gsub(/^[[:space:]]*\[|\][[:space:]]*$|"/, "")
+      key = $0
+      next
+    }
+    /^[[:space:]]*path[[:space:]]*=/ {
+      sub(/^[^=]*=[[:space:]]*"?/, "")
+      sub(/"?[[:space:]]*$/, "")
+      if (key != "") print key "\t" $0
+      key = ""
+    }
+  ' "$file"
+}
+
+# Merge main + local maps, local takes precedence on key collisions.
+parse_map() {
+  /usr/bin/awk -F'\t' '
+    NR==FNR { local[$1] = $2; order_l[++l_n] = $1; next }
+    { if (!($1 in local)) { print $1 "\t" $2; printed[$1]=1 } else if (!($1 in printed)) { print $1 "\t" local[$1]; printed[$1]=1 } }
+    END { for (i = 1; i <= l_n; i++) { k = order_l[i]; if (!(k in printed)) print k "\t" local[k] } }
+  ' <(parse_one "$LOCAL_MAP") <(parse_one "$MAP")
+}
+
+# ----------------------------------------------------------
+# sync - create/update symlinks; migrate existing local memory on first run
+# ----------------------------------------------------------
+do_sync() {
+  /bin/mkdir -p "$STORE/projects"
+
+  while IFS=$'\t' read -r key rel; do
+    [ -n "$key" ] || continue
+    [ -n "$rel" ] || continue
+
+    abs="$HOME/$rel"
+    encoded="$(encode_path "$abs")"
+    target="$HOME/.claude/projects/$encoded/memory"
+    source_dir="$STORE/projects/$key"
+
+    /bin/mkdir -p "$source_dir"
+    /bin/mkdir -p "$(dirname "$target")"
+
+    # Already correct symlink -> skip
+    if [ -L "$target" ] && [ "$(readlink "$target")" = "$source_dir" ]; then
+      ok "linked: $key -> $rel"
+      continue
+    fi
+
+    # Existing real dir -> migrate contents into store (only if store is empty for this key)
+    if [ -e "$target" ] && [ ! -L "$target" ]; then
+      if [ -z "$(/bin/ls -A "$source_dir" 2>/dev/null)" ]; then
+        info "migrating existing memory into store: $key"
+        /usr/bin/find "$target" -mindepth 1 -maxdepth 1 -exec /bin/mv {} "$source_dir/" \;
+        /bin/rmdir "$target"
+      else
+        backup="${target}.backup-${TS}"
+        warn "store already has content for $key - backing up local memory to $backup (resolve manually)"
+        /bin/mv "$target" "$backup"
+      fi
+    fi
+
+    # Existing wrong symlink -> backup
+    if [ -L "$target" ]; then
+      backup="${target}.backup-${TS}"
+      warn "replacing stale symlink at $target (backed up to $backup)"
+      /bin/mv "$target" "$backup"
+    fi
+
+    /bin/ln -s "$source_dir" "$target"
+    ok "linked: $key -> $rel"
+  done < <(parse_map)
+}
+
+# ----------------------------------------------------------
+# doctor - verify every map entry resolves correctly end-to-end
+# ----------------------------------------------------------
+do_doctor() {
+  local errors=0 warnings=0
+
+  while IFS=$'\t' read -r key rel; do
+    [ -n "$key" ] || continue
+    [ -n "$rel" ] || continue
+
+    abs="$HOME/$rel"
+    encoded="$(encode_path "$abs")"
+    target="$HOME/.claude/projects/$encoded/memory"
+    source_dir="$STORE/projects/$key"
+    project_dir="$abs"
+
+    if [ ! -d "$project_dir" ]; then
+      bad "$key: project not at ~/${rel} (no such dir on this machine)"
+      info "    fix: clone the project to ~/${rel}, OR add a per-machine override in $LOCAL_MAP:"
+      info "    [$key]"
+      info "    path = \"<actual relative path on this machine>\""
+      errors=$((errors + 1))
+      continue
+    fi
+
+    if [ ! -d "$HOME/.claude/projects/$encoded" ]; then
+      warn "$key: ~/.claude/projects/$encoded does not exist (open the project in Claude once, then re-run)"
+      warnings=$((warnings + 1))
+      continue
+    fi
+
+    if [ ! -L "$target" ]; then
+      bad "$key: $target is not a symlink (run: $0 sync)"
+      errors=$((errors + 1))
+      continue
+    fi
+    if [ "$(readlink "$target")" != "$source_dir" ]; then
+      bad "$key: symlink points to $(readlink "$target"), expected $source_dir"
+      errors=$((errors + 1))
+      continue
+    fi
+
+    if [ -z "$(/bin/ls -A "$source_dir" 2>/dev/null)" ]; then
+      warn "$key: linked correctly but store dir is empty (no memory yet - that's fine for new projects)"
+      warnings=$((warnings + 1))
+      continue
+    fi
+
+    ok "$key: project ok  encoded ok  symlink ok  content ok"
+  done < <(parse_map)
+
+  printf "\n"
+  if [ "$errors" -gt 0 ]; then
+    bad "doctor: $errors error(s), $warnings warning(s)"
+    return 1
+  elif [ "$warnings" -gt 0 ]; then
+    warn "doctor: $warnings warning(s)"
+  else
+    ok "doctor: all checks passed"
+  fi
+}
+
+# ----------------------------------------------------------
+# main
+# ----------------------------------------------------------
+if [ ! -d "$STORE" ]; then
+  bad "memory store not found at $STORE"
+  info "    create one:  mkdir -p $STORE && cd $STORE && git init"
+  info "    then add a memory-map.toml (see examples/memory-map.toml.example)"
+  info "    or set CLAUDE_MEMORY_STORE to point elsewhere"
+  exit 1
+fi
+
+if [ ! -f "$MAP" ]; then
+  fail "memory-map.toml not found at $MAP (see examples/memory-map.toml.example)"
+fi
+
+cmd="${1:-all}"
+case "$cmd" in
+  sync)   do_sync ;;
+  doctor) do_doctor ;;
+  all|"") do_sync; printf "\n"; do_doctor ;;
+  *)      fail "unknown command: $cmd  (use: sync | doctor | <empty for both>)" ;;
+esac

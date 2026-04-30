@@ -1,0 +1,23 @@
+# Claude memory project map
+#
+# Each entry maps a stable project key (folder name under ./projects/)
+# to that project's path RELATIVE TO $HOME on each machine.
+#
+# The sync script resolves $HOME/<path>, encodes it to Claude's project-dir
+# format, and symlinks ~/.claude/projects/<encoded>/memory -> ./projects/<key>.
+#
+# Encoding rule used by Claude Code: replace `/`, `_`, `.` with `-`.
+#
+# If a project lives at different relative paths on different machines,
+# create memory-map.local.toml beside this file with overrides for that
+# machine only (it's gitignored).
+
+[my-project]
+path = "code/my-project"
+
+[another-project]
+path = "work/another-project"
+
+# Keys with dots need quoting
+["my.dotted.project"]
+path = "code/my.dotted.project"
