@@ -14,7 +14,38 @@
 
 set -euo pipefail
 
-REPO_DIR="$(cd "$(dirname "$0")" && pwd -P)"
+# Resolve the repo directory. When invoked via `curl ... | bash` there is
+# no script file on disk, so $0 is "bash" or "/dev/stdin" and dirname gives
+# us nonsense. Detect that case by checking for bin/sync-claude-memory next
+# to us, and bootstrap by cloning the repo and re-execing.
+REPO_URL="${SYNC_CLAUDE_MEMORY_REPO:-https://github.com/ryzs/sync-claude-memory.git}"
+DEFAULT_CLONE_DIR="$HOME/sync-claude-memory"
+
+bootstrap_from_curl() {
+  local clone_dir="${SYNC_CLAUDE_MEMORY_DIR:-$DEFAULT_CLONE_DIR}"
+  printf "  [\033[34m..\033[0m] running via curl | bash - cloning %s -> %s\n" "$REPO_URL" "${clone_dir/#$HOME/~}"
+
+  if [ -d "$clone_dir/.git" ]; then
+    /usr/bin/git -C "$clone_dir" pull --quiet --ff-only || true
+  elif [ -e "$clone_dir" ]; then
+    printf "  [\033[31m!!\033[0m] %s exists and is not a git checkout - aborting bootstrap\n" "$clone_dir"
+    exit 1
+  else
+    /usr/bin/git clone --quiet --depth 1 "$REPO_URL" "$clone_dir"
+  fi
+
+  exec /usr/bin/env bash "$clone_dir/install.sh" "$@"
+}
+
+# $0 in a curl | bash run is typically "bash" or "/dev/stdin"; in either
+# case there's no install.sh on disk to dirname. The robust check is
+# whether bin/sync-claude-memory sits next to us.
+SCRIPT_DIR_GUESS="$(cd "$(/usr/bin/dirname -- "${BASH_SOURCE[0]:-$0}" 2>/dev/null || echo .)" 2>/dev/null && pwd -P || true)"
+if [ -z "$SCRIPT_DIR_GUESS" ] || [ ! -f "$SCRIPT_DIR_GUESS/bin/sync-claude-memory" ]; then
+  bootstrap_from_curl "$@"
+fi
+
+REPO_DIR="$SCRIPT_DIR_GUESS"
 TS="$(date +%Y%m%d-%H%M%S)"
 STORE="${CLAUDE_MEMORY_STORE:-$HOME/claude-memory}"
 BIN_DIR="$HOME/.local/bin"

@@ -25,11 +25,23 @@ encoding actually works.
 
 ## Install
 
+**Quick install** (clones the repo to `~/sync-claude-memory` for you):
+
 ```sh
-git clone https://github.com/<you>/sync-claude-memory.git ~/sync-claude-memory
+curl -fsSL https://raw.githubusercontent.com/ryzs/sync-claude-memory/main/install.sh | bash
+```
+
+Or do it manually if you want to read the script first:
+
+```sh
+git clone https://github.com/ryzs/sync-claude-memory.git ~/sync-claude-memory
 cd ~/sync-claude-memory
 ./install.sh
 ```
+
+Either way produces the same result. To update later: `cd ~/sync-claude-memory && git pull && ./install.sh`.
+
+Override the clone location with `SYNC_CLAUDE_MEMORY_DIR=/some/path` if you don't want it at `~/sync-claude-memory`.
 
 The installer:
 
