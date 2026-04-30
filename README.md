@@ -40,6 +40,18 @@ The installer:
 
 It does **not** edit your `settings.json` - paste the snippet yourself so you can see what changes.
 
+> **Tip:** if any of this is unfamiliar, just hand the install steps to
+> Claude Code (or another AI coding assistant) running in this repo and
+> ask it to walk you through setup. It can clone the repo, run
+> `install.sh`, paste the hook snippet into your `~/.claude/settings.json`,
+> create the private memory store repo via `gh`, and add your first
+> `memory-map.toml` entries. Try a prompt like:
+>
+> > "Set up sync-claude-memory on this machine. Create a private GitHub
+> > repo for my memory store, wire up the hooks in
+> > `~/.claude/settings.json`, and add entries for the projects under
+> > `~/code/`."
+
 ## Set up your memory store
 
 The store is a separate repo you own. Treat it as **private** - it contains
