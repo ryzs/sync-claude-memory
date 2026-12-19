@@ -23,7 +23,12 @@ fi
 
 /usr/bin/git add . >/dev/null
 
-if ! /usr/bin/git commit --quiet -m "memory: $(/bin/date +%F) $(/usr/bin/hostname -s)" 2>/dev/null; then
+# macOS can report its DHCP address as the hostname, so prefer the stable
+# LocalHostName there. hostname lives in /bin on macOS and /usr/bin on some
+# Linux distros; uname is the last resort.
+host="$(/usr/sbin/scutil --get LocalHostName 2>/dev/null || /bin/hostname -s 2>/dev/null || /usr/bin/hostname -s 2>/dev/null || /usr/bin/uname -n)"
+
+if ! /usr/bin/git commit --quiet -m "memory: $(/bin/date +%F) ${host}" 2>/dev/null; then
   exit 0
 fi
 
