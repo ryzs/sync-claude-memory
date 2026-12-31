@@ -1,42 +1,76 @@
 #!/usr/bin/env bash
-# Stop hook: commit + push any memory changes from this session.
-# Acts only when there are actual diffs. Skips if a rebase/merge is in progress.
+# Stop hook: commit memory changes from this session, pull, then push.
+# Also pushes commits that an earlier run could not. Uses the network only
+# when there is something to push. Never blocks the session.
 
-set -euo pipefail
+set -uo pipefail
 
-STORE="${CLAUDE_MEMORY_STORE:-$HOME/claude-memory}"
+# The hook is a symlink in ~/.claude/hooks; the library sits beside its target.
+self="${BASH_SOURCE[0]}"
+while [ -L "$self" ]; do
+  target="$(/usr/bin/readlink "$self")"
+  case "$target" in
+    /*) self="$target" ;;
+    *)  self="$(/usr/bin/dirname "$self")/$target" ;;
+  esac
+done
+if ! . "$(/usr/bin/dirname "$self")/memory-sync-lib.sh" 2>/dev/null; then
+  echo '{"systemMessage":"[memory-sync] memory-sync-lib.sh is missing, so memory does not sync. Re-run install.sh."}'
+  exit 0
+fi
 
 [ -d "$STORE/.git" ] || exit 0
 
-cd "$STORE"
+take_lock || exit 0
 
-# Skip if a rebase or merge is in progress (likely from a failed pull)
-if [ -d .git/rebase-merge ] || [ -d .git/rebase-apply ] || [ -f .git/MERGE_HEAD ]; then
-  /bin/echo "[memory-sync] rebase/merge in progress at $STORE - skipping auto-push" >&2
+if busy_by_hand; then
+  warn_turn "$MESSAGE"
   exit 0
 fi
 
-# Skip if nothing changed
-if [ -z "$(/usr/bin/git status --porcelain)" ]; then
-  exit 0
-fi
+keep_both_sides_of_index
 
-/usr/bin/git add . >/dev/null
+if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
+  # macOS can report its DHCP address as the hostname, so prefer the stable
+  # LocalHostName there. hostname lives in /bin on macOS and /usr/bin on some
+  # Linux distros; uname is the last resort.
+  host="$(/usr/sbin/scutil --get LocalHostName 2>/dev/null || /bin/hostname -s 2>/dev/null || /usr/bin/hostname -s 2>/dev/null || /usr/bin/uname -n)"
 
-# macOS can report its DHCP address as the hostname, so prefer the stable
-# LocalHostName there. hostname lives in /bin on macOS and /usr/bin on some
-# Linux distros; uname is the last resort.
-host="$(/usr/sbin/scutil --get LocalHostName 2>/dev/null || /bin/hostname -s 2>/dev/null || /usr/bin/hostname -s 2>/dev/null || /usr/bin/uname -n)"
-
-if ! /usr/bin/git commit --quiet -m "memory: $(/bin/date +%F) ${host}" 2>/dev/null; then
-  exit 0
-fi
-
-# Only push if there's a remote configured
-if /usr/bin/git remote get-url origin >/dev/null 2>&1; then
-  if ! /usr/bin/git push --quiet 2>/dev/null; then
-    /bin/echo "[memory-sync] push failed - local commit is safe. Try: git -C $STORE push" >&2
+  if ! git add -A 2>/dev/null || ! git commit --quiet -m "memory: $(/bin/date +%F) ${host}" >/dev/null 2>&1; then
+    warn_turn "Could not commit the memory changes. See the reason with: cd $STORE && git add -A && git commit"
+    exit 0
   fi
 fi
+
+has_remote || exit 0
+head="$(git rev-parse --quiet --verify HEAD)" || exit 0
+
+if [ "$head" = "$(git rev-parse --quiet --verify "$UPSTREAM")" ]; then
+  clear_warning
+  exit 0
+fi
+
+# The second round is for a push that lost a race with another machine.
+for attempt in 1 2; do
+  if ! fetch; then
+    warn_turn "Could not reach the remote. The memory changes are committed on this machine and go out with a later push.
+If you are online, see the reason with: git -C $STORE fetch origin"
+    exit 0
+  fi
+  if ! integrate; then
+    warn_turn "$MESSAGE"
+    exit 0
+  fi
+  push
+  status=$?
+  if [ "$status" -eq 0 ]; then
+    clear_warning
+    exit 0
+  fi
+  [ "$status" -ne 124 ] || break
+done
+
+warn_turn "The push failed. The memory changes are committed on this machine and go out with a later push.
+To see the reason, run: git -C $STORE push origin HEAD:$REMOTE_BRANCH"
 
 exit 0

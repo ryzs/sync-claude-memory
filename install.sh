@@ -3,7 +3,7 @@
 #
 # What it does:
 #   1. Symlinks bin/sync-claude-memory -> ~/.local/bin/sync-claude-memory
-#   2. Symlinks hooks/*.sh -> ~/.claude/hooks/
+#   2. Symlinks the pull and push hooks -> ~/.claude/hooks/
 #   3. If $CLAUDE_MEMORY_STORE (default ~/claude-memory) doesn't exist,
 #      offers to scaffold an empty store with a starter memory-map.toml
 #   4. Prints the settings.json snippet to wire up the hooks (does NOT

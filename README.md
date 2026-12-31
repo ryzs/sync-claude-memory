@@ -20,7 +20,7 @@ encoding actually works.
 ## What you get
 
 - A `sync-claude-memory` CLI with `sync` and `doctor` subcommands
-- Two Claude Code hooks: auto-pull on `SessionStart`, auto-commit + push on `Stop`
+- Two Claude Code hooks: auto-pull on `SessionStart`, auto-commit + pull + push on `Stop`
 - An installer that wires everything up idempotently
 
 ## Install
@@ -46,7 +46,7 @@ Override the clone location with `SYNC_CLAUDE_MEMORY_DIR=/some/path` if you don'
 The installer:
 
 1. Symlinks `bin/sync-claude-memory` -> `~/.local/bin/sync-claude-memory`
-2. Symlinks `hooks/*.sh` -> `~/.claude/hooks/`
+2. Symlinks the pull and push hooks -> `~/.claude/hooks/`
 3. Optionally scaffolds an empty `~/claude-memory/` git store with a starter `memory-map.toml`
 4. Prints the JSON snippet to paste into `~/.claude/settings.json` to wire up the hooks
 
@@ -100,9 +100,19 @@ path = "code/dotted.project"
 
 ## Daily workflow
 
-With the hooks installed, you do nothing. Each Claude session pulls on start
-and pushes on stop. To switch machines, just open a session and the latest
-memory pulls before Claude reads it.
+With the hooks installed, you do nothing. Each Claude session pulls on start,
+and commits, pulls and pushes after each turn that changed memory. To switch
+machines, just open a session and the latest memory pulls before Claude reads
+it.
+
+If two machines changed the same note, the pull is cancelled, your notes stay
+as they were, and Claude Code shows a `[memory-sync]` warning with the files
+and the commands to fix it. `MEMORY.md` keeps the lines of both sides instead.
+See [`docs/conflicts.md`](docs/conflicts.md).
+
+Without a connection the hooks give up after 10 seconds per network call (set
+`CLAUDE_MEMORY_NET_TIMEOUT` to change it). Changes are committed locally and go
+out with a later push.
 
 To do it manually:
 
@@ -154,8 +164,18 @@ cd ~/claude-memory && git add . && git commit -m "add my-new-thing" && git push
 | `memory store not found` | Store dir missing | Re-run `install.sh` and accept the scaffold prompt |
 | `store already has content for <key>` | Local memory exists for a project the store also tracks | Inspect both, merge by hand, then re-run |
 | Symlink looks correct but Claude isn't reading memory | Project not actually at the mapped path on this machine | Check `$HOME/<map.path>` matches reality, or add a `memory-map.local.toml` override |
+| `[memory-sync] Memory is NOT syncing` | Two machines changed the same note | Run the commands in the warning, see [`docs/conflicts.md`](docs/conflicts.md) |
 | New project's memory not syncing | Forgot to add to `memory-map.toml` | Add it, run sync |
 | Encoded directory has unexpected name | Path contains `/`, `_`, or `.` | All three encode to `-`. Verify: `printf '%s' "<path>" \| tr '/_.' '---'` |
+
+## Tests
+
+```sh
+tests/hooks.sh
+```
+
+Runs the hooks against temporary git repos. It needs only bash and git, and
+never touches your real store.
 
 ## How it differs from `thedotmack/claude-mem`
 
