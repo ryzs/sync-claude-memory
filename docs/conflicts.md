@@ -34,8 +34,9 @@ the rebase is finished.
 Each new note adds a line at the end of `MEMORY.md`, so two machines would
 conflict there often. The hooks set `merge=union` for this file only: git keeps
 the lines of both sides. If both sides edited the same line you get both
-versions, and a line removed next to an edit can come back. Remove the extra
-one by hand.
+versions, and a line removed next to an edit can come back. `sync-claude-memory
+doctor` lists notes that appear more than once, with their line numbers. Remove
+the extra one by hand.
 
 The setting lives in `.git/info/attributes` of the store. Each hook adds it
 when it is missing, so existing stores get it on every machine without a manual

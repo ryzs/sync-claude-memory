@@ -165,6 +165,7 @@ cd ~/claude-memory && git add . && git commit -m "add my-new-thing" && git push
 | `store already has content for <key>` | Local memory exists for a project the store also tracks | Inspect both, merge by hand, then re-run |
 | Symlink looks correct but Claude isn't reading memory | Project not actually at the mapped path on this machine | Check `$HOME/<map.path>` matches reality, or add a `memory-map.local.toml` override |
 | `[memory-sync] Memory is NOT syncing` | Two machines changed the same note | Run the commands in the warning, see [`docs/conflicts.md`](docs/conflicts.md) |
+| `MEMORY.md lists <note> more than once` | Two machines edited nearby lines and git kept both versions | Keep the current entry, delete the others |
 | New project's memory not syncing | Forgot to add to `memory-map.toml` | Add it, run sync |
 | Encoded directory has unexpected name | Path contains `/`, `_`, or `.` | All three encode to `-`. Verify: `printf '%s' "<path>" \| tr '/_.' '---'` |
 
@@ -172,10 +173,11 @@ cd ~/claude-memory && git add . && git commit -m "add my-new-thing" && git push
 
 ```sh
 tests/hooks.sh
+tests/doctor.sh
 ```
 
-Runs the hooks against temporary git repos. It needs only bash and git, and
-never touches your real store.
+Run the hooks and `doctor` against temporary stores. They need only bash and
+git, and never touch your real store.
 
 ## How it differs from `thedotmack/claude-mem`
 

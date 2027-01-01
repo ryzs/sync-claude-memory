@@ -112,11 +112,27 @@ do_sync() {
   done < <(parse_map)
 }
 
+# Emit `<note>\t<line numbers>` per note that has more than one entry in an
+# index. Only the first link of a list item names its note; later links are
+# cross-references.
+repeated_entries() {
+  [ -f "$1" ] || return 0
+  /usr/bin/awk '
+    /^[[:space:]]*[-*][[:space:]]+\[/ && match($0, /\]\([^)]*\)/) {
+      note = substr($0, RSTART + 2, RLENGTH - 3)
+      if (note in lines) lines[note] = lines[note] ", " NR
+      else { lines[note] = NR; order[++n] = note }
+      count[note]++
+    }
+    END { for (i = 1; i <= n; i++) if (count[order[i]] > 1) print order[i] "\t" lines[order[i]] }
+  ' "$1"
+}
+
 # ----------------------------------------------------------
 # doctor - verify every map entry resolves correctly end-to-end
 # ----------------------------------------------------------
 do_doctor() {
-  local errors=0 warnings=0
+  local errors=0 warnings=0 note lines
 
   while IFS=$'\t' read -r key rel; do
     [ -n "$key" ] || continue
@@ -127,6 +143,13 @@ do_doctor() {
     target="$HOME/.claude/projects/$encoded/memory"
     source_dir="$STORE/projects/$key"
     project_dir="$abs"
+
+    # The index is in the store, so check it even if the project is not here.
+    while IFS=$'\t' read -r note lines; do
+      warn "$key: MEMORY.md lists $note more than once (lines $lines)"
+      info "    fix: keep the current entry and delete the others in $source_dir/MEMORY.md"
+      warnings=$((warnings + 1))
+    done < <(repeated_entries "$source_dir/MEMORY.md")
 
     if [ ! -d "$project_dir" ]; then
       bad "$key: project not at ~/${rel} (no such dir on this machine)"
